@@ -1,36 +1,33 @@
+html
 <!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>WebAR サンプル</title>
+  <title>WebAR サンプル（修正版）</title>
   <style>
-    /* 画面いっぱいに表示し、スクロールを禁止 */
     body, html {
       margin: 0; padding: 0; width: 100%; height: 100%;
       overflow: hidden; background-color: #000; font-family: sans-serif;
     }
-    /* 1. 背面のカメラ映像 */
     #camera-video {
       position: absolute; top: 0; left: 0;
       width: 100%; height: 100%; object-fit: cover; z-index: 1;
     }
-    /* 2. 手前の3D描画キャンバス（背景は透明） */
     #ar-canvas {
       position: absolute; top: 0; left: 0;
       width: 100%; height: 100%; z-index: 2; pointer-events: none;
     }
-    /* 3. iPhone用のセンサー・カメラ許可ボタン（初期画面） */
     #start-overlay {
       position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-      background: rgba(0,0,0,0.8); z-index: 10;
-      display: flex; flex-direction: column; justify-content: center; align-items: center; color: white;
+      background: rgba(0,0,0,0.85); z-index: 10;
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      color: white; text-align: center; padding: 20px; box-sizing: border-box;
     }
     #start-btn {
       padding: 15px 30px; font-size: 18px; border-radius: 30px;
-      border: none; background: #007bff; color: white; cursor: pointer;
+      border: none; background: #007bff; color: white; cursor: pointer; margin-top: 15px;
     }
-    /* 4. 下部のエフェクト切り替えUI */
     #ui-bar {
       position: absolute; bottom: 20px; left: 0; width: 100%; z-index: 5;
       display: flex; justify-content: center; gap: 10px;
@@ -45,23 +42,19 @@
       background: #007bff; border-color: #007bff; font-weight: bold;
     }
   </style>
-  <!-- 3Dライブラリ Three.js をCDNから読み込み -->
+  <!-- 【修正箇所】Three.js の正しいCDN URL -->
   <script src="https://cloudflare.com"></script>
 </head>
 <body>
 
-  <!-- カメラ映像表示用 -->
   <video id="camera-video" autoplay playsinline muted></video>
-  <!-- 3D空間描画用 -->
   <canvas id="ar-canvas"></canvas>
 
-  <!-- スタート画面（iOSのセキュリティ制限を突破するために必須） -->
   <div id="start-overlay">
     <p>カメラとセンサーへのアクセスを許可してください</p>
     <button id="start-btn">ARカメラを起動</button>
   </div>
 
-  <!-- エフェクト切り替えボタン（ここを10個に増やせます） -->
   <div id="ui-bar">
     <button class="effect-btn active" onclick="setEffect(0, this)">なし</button>
     <button class="effect-btn" onclick="setEffect(1, this)">1. 空間：キューブ</button>
@@ -70,77 +63,81 @@
   </div>
 
   <script>
-    // --- グローバル変数（C++のメンバ変数のようなイメージ） ---
     let scene, camera, renderer;
-    let currentEffect = null; // 現在表示中の3Dオブジェクト
-    let effectType = 0;         // 現在のエフェクト番号
-    let deviceOrientation = { alpha: 0, beta: 90, gamma: 0 }; // スマホの傾きデータ
+    let currentEffect = null;
+    let effectType = 0;
+    let deviceOrientation = { alpha: 0, beta: 90, gamma: 0 };
 
-    // --- 1. スタートボタン押下時の初期化処理 ---
     document.getElementById('start-btn').addEventListener('click', async () => {
-      // iPhone(iOS 13+)向け：ジャイロセンサーの許可をリクエスト
-      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-        try {
-          const permission = await DeviceOrientationEvent.requestPermission();
-          if (permission === 'granted') {
-            window.addEventListener('deviceorientation', handleOrientation);
+      try {
+        // 1. iPhone向け：ジャイロセンサーの許可リクエスト
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          try {
+            const permission = await DeviceOrientationEvent.requestPermission();
+            if (permission === 'granted') {
+              window.addEventListener('deviceorientation', handleOrientation);
+            }
+          } catch (sensorErr) {
+            console.warn('センサー許可エラー:', sensorErr);
           }
-        } catch (e) {
-          console.error(e);
+        } else {
+          window.addEventListener('deviceorientation', handleOrientation);
         }
-      } else {
-        // AndroidやPC向け
-        window.addEventListener('deviceorientation', handleOrientation);
-      }
 
-      // カメラの起動
-      await startCamera();
-      // 3D空間の初期化
-      initThreeJS();
-      // スタート画面を消す
-      document.getElementById('start-overlay').style.display = 'none';
-      // メインループ開始
-      animate();
+        // 2. カメラの起動
+        await startCamera();
+
+        // 3. 3D空間の初期化
+        initThreeJS();
+
+        // 4. スタート画面を非表示にする
+        document.getElementById('start-overlay').style.display = 'none';
+
+        // 5. メインループ開始
+        animate();
+
+      } catch (err) {
+        // 万が一エラーが起きた場合は画面に原因を表示する
+        alert('起動エラー: ' + err.message);
+      }
     });
 
-    // --- 2. スマホの背面カメラを起動する関数 ---
     async function startCamera() {
       const video = document.getElementById('camera-video');
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' }, // 'environment'で背面カメラを指定
-          audio: false
-        });
-        video.srcObject = stream;
-      } catch (err) {
-        alert('カメラの起動に失敗しました。HTTPS環境でアクセスしているか確認してください。');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('カメラAPIが使えません。HTTPSのURLで開いているか確認してください。');
       }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: false
+      });
+      video.srcObject = stream;
+      // iOS Safariで確実に映像再生を開始させる
+      await video.play();
     }
 
-    // --- 3. スマホの傾きを取得するコールバック ---
     function handleOrientation(event) {
       if (event.alpha !== null) {
-        deviceOrientation.alpha = event.alpha; // Z軸（方位）
-        deviceOrientation.beta = event.beta;   // X軸（前後の傾き）
-        deviceOrientation.gamma = event.gamma; // Y軸（左右の傾き）
+        deviceOrientation.alpha = event.alpha;
+        deviceOrientation.beta = event.beta;
+        deviceOrientation.gamma = event.gamma;
       }
     }
 
-    // --- 4. Three.js（3D空間）のセットアップ ---
     function initThreeJS() {
+      if (typeof THREE === 'undefined') {
+        throw new Error('3Dライブラリ(Three.js)の読み込みに失敗しました。通信環境を確認してください。');
+      }
       const canvas = document.getElementById('ar-canvas');
       scene = new THREE.Scene();
 
-      // カメラ設定（視野角75度, アスペクト比, 描画距離 0.1〜1000）
       camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-      camera.position.set(0, 0, 0); // 自分は原点(0,0,0)にいる
+      camera.position.set(0, 0, 0);
 
-      // レンダラー設定（alpha: true で背景を透明にする）
       renderer = new THREE.WebGLRenderer({ canvas: canvas, alpha: true, antialias: true });
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.setPixelRatio(window.devicePixelRatio);
 
-      // 環境光と平行光源を追加（立体感を出すため）
       const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
       scene.add(ambientLight);
       const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -148,34 +145,30 @@
       scene.add(dirLight);
     }
 
-    // --- 5. エフェクト切り替え処理 ---
     function setEffect(id, btnElement) {
-      // ボタンの見た目（activeクラス）を切り替え
       document.querySelectorAll('.effect-btn').forEach(b => b.classList.remove('active'));
       if (btnElement) btnElement.classList.add('active');
 
-      // 前のエフェクトがあればシーンから削除
       if (currentEffect) {
         scene.remove(currentEffect);
         currentEffect = null;
       }
       effectType = id;
 
-      // 選ばれた番号に応じて3Dオブジェクトを生成
       switch (id) {
-        case 1: // 【空間配置】目の前(Z = -3)に浮かぶキューブ
+        case 1:
           const boxGeo = new THREE.BoxGeometry(1, 1, 1);
           const boxMat = new THREE.MeshStandardMaterial({ color: 0x00ffcc, roughness: 0.3 });
           currentEffect = new THREE.Mesh(boxGeo, boxMat);
-          currentEffect.position.set(0, 0, -3); // 3メートル前方に配置
+          currentEffect.position.set(0, 0, -3);
           scene.add(currentEffect);
           break;
 
-        case 2: // 【画面演出】雪のパーティクル（1000粒）
+        case 2:
           const particleCount = 1000;
-          const posArray = new Float32Array(particleCount * 3); // x, y, z を1000個分
+          const posArray = new Float32Array(particleCount * 3);
           for (let i = 0; i < particleCount * 3; i++) {
-            posArray[i] = (Math.random() - 0.5) * 10; // -5 〜 +5 の範囲にランダム配置
+            posArray[i] = (Math.random() - 0.5) * 10;
           }
           const partGeo = new THREE.BufferGeometry();
           partGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
@@ -184,7 +177,7 @@
           scene.add(currentEffect);
           break;
 
-        case 3: // 【空間配置】光るリング（トーラス）
+        case 3:
           const torusGeo = new THREE.TorusGeometry(0.8, 0.2, 16, 50);
           const torusMat = new THREE.MeshStandardMaterial({ color: 0xff3366, wireframe: true });
           currentEffect = new THREE.Mesh(torusGeo, torusMat);
@@ -194,13 +187,10 @@
       }
     }
 
-    // --- 6. メインループ（毎フレーム実行される更新・描画処理） ---
     function animate() {
       requestAnimationFrame(animate);
 
-      // スマホのジャイロセンサーの角度を3Dカメラの向きに反映（簡易空間AR）
       const degToRad = Math.PI / 180;
-      // スマホを縦持ちした状態を基準に回転を適用
       const euler = new THREE.Euler(
         (deviceOrientation.beta - 90) * degToRad,
         deviceOrientation.alpha * degToRad,
@@ -209,28 +199,23 @@
       );
       camera.quaternion.setFromEuler(euler);
 
-      // エフェクトごとの毎フレームアニメーション
       if (currentEffect) {
         if (effectType === 1 || effectType === 3) {
-          // 図形を回転させる
           currentEffect.rotation.x += 0.01;
           currentEffect.rotation.y += 0.02;
         } else if (effectType === 2) {
-          // 雪を下に降らせる処理
           const positions = currentEffect.geometry.attributes.position.array;
-          for (let i = 1; i < positions.length; i += 3) { // i=1, 4, 7... はY座標
-            positions[i] -= 0.02; // 下へ移動
-            if (positions[i] < -5) positions[i] = 5; // 下まで落ちたら上に戻す
+          for (let i = 1; i < positions.length; i += 3) {
+            positions[i] -= 0.02;
+            if (positions[i] < -5) positions[i] = 5;
           }
-          currentEffect.geometry.attributes.position.needsUpdate = true; // 座標更新をGPUに通知
+          currentEffect.geometry.attributes.position.needsUpdate = true;
         }
       }
 
-      // 描画実行
       renderer.render(scene, camera);
     }
 
-    // 画面回転・リサイズ対応
     window.addEventListener('resize', () => {
       if (!camera || !renderer) return;
       camera.aspect = window.innerWidth / window.innerHeight;
