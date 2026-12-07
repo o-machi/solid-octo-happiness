@@ -1,10 +1,9 @@
-html
 <!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>WebAR サンプル（修正版）</title>
+  <title>WebAR サンプル（完全修正版）</title>
   <style>
     body, html {
       margin: 0; padding: 0; width: 100%; height: 100%;
@@ -42,8 +41,15 @@ html
       background: #007bff; border-color: #007bff; font-weight: bold;
     }
   </style>
-  <!-- 【修正箇所】Three.js の正しいCDN URL -->
-  <script src="https://cloudflare.com"></script>
+
+  <!-- Three.js ライブラリ本体の正確な読み込み設定 -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com"
+      }
+    }
+  </script>
 </head>
 <body>
 
@@ -56,17 +62,28 @@ html
   </div>
 
   <div id="ui-bar">
-    <button class="effect-btn active" onclick="setEffect(0, this)">なし</button>
-    <button class="effect-btn" onclick="setEffect(1, this)">1. 空間：キューブ</button>
-    <button class="effect-btn" onclick="setEffect(2, this)">2. 演出：雪</button>
-    <button class="effect-btn" onclick="setEffect(3, this)">3. 空間：リング</button>
+    <button class="effect-btn active" data-id="0">なし</button>
+    <button class="effect-btn" data-id="1">1. 空間：キューブ</button>
+    <button class="effect-btn" data-id="2">2. 演出：雪</button>
+    <button class="effect-btn" data-id="3">3. 空間：リング</button>
   </div>
 
-  <script>
+  <!-- type="module" を指定して Three.js をインポート -->
+  <script type="module">
+    import * as THREE from 'three';
+
     let scene, camera, renderer;
     let currentEffect = null;
     let effectType = 0;
     let deviceOrientation = { alpha: 0, beta: 90, gamma: 0 };
+
+    // ボタンのクリックイベント登録
+    document.querySelectorAll('.effect-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.getAttribute('data-id'));
+        setEffect(id, btn);
+      });
+    });
 
     document.getElementById('start-btn').addEventListener('click', async () => {
       try {
@@ -97,7 +114,6 @@ html
         animate();
 
       } catch (err) {
-        // 万が一エラーが起きた場合は画面に原因を表示する
         alert('起動エラー: ' + err.message);
       }
     });
@@ -112,7 +128,6 @@ html
         audio: false
       });
       video.srcObject = stream;
-      // iOS Safariで確実に映像再生を開始させる
       await video.play();
     }
 
@@ -125,9 +140,6 @@ html
     }
 
     function initThreeJS() {
-      if (typeof THREE === 'undefined') {
-        throw new Error('3Dライブラリ(Three.js)の読み込みに失敗しました。通信環境を確認してください。');
-      }
       const canvas = document.getElementById('ar-canvas');
       scene = new THREE.Scene();
 
